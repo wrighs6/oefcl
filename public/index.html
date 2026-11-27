@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ohio EMS/Fire Certification Lookup</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Ohio EMS/Fire Certification Lookup</h1>
+      <p class="sub">Bulk lookup against the
+        <a href="https://services.dps.ohio.gov/EMSProviders/Verification" target="_blank" rel="noopener">Ohio DPS verification site</a>.
+        Results are fetched live and aren't stored.</p>
+    </header>
+
+    <form id="form">
+      <label for="certs">Certification numbers</label>
+      <textarea id="certs" rows="8" spellcheck="false"
+        placeholder="One per line, or separated by commas or spaces"></textarea>
+      <div class="controls">
+        <button type="submit" id="go">Look up</button>
+        <button type="button" id="stop" hidden>Stop</button>
+        <span id="progress" aria-live="polite"></span>
+        <span class="spacer"></span>
+        <label class="check"><input type="checkbox" id="showAll"> Show inactive certifications</label>
+        <button type="button" id="csv" disabled>Export CSV</button>
+      </div>
+      <p id="message" class="message" hidden></p>
+    </form>
+
+    <table id="results" hidden>
+      <thead>
+        <tr><th>Cert #</th><th>Name</th><th>Location</th><th>Certifications</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </main>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+Ohio EMS/Fire Cerfication Lookup
+
+Bulk lookup of certifications on https://services.dps.ohio.gov/EMSProviders/Verification.
+A Cloudflare Worker (src/) serves the frontend (public/) and a /api/lookup endpoint.
+
+  npm run dev        # local server at http://localhost:8787 (real workerd runtime)
+  npm test           # unit + API tests, run inside workerd, no network
+  npm run typecheck
+  npm run deploy     # needs `npx wrangler login` first
+
+API
+  POST /api/lookup  {"certs": ["140083", ...]}   (max MAX_BATCH per request)
+  -> NDJSON, one result per line as each lookup finishes:
+     {"cert":"140083","status":"found","person":{name,certNumber,city,state,county,certifications:[...]}}
+     {"cert":"99999998","status":"not_found"}
+     {"cert":"1","status":"error","error":"..."}
+  GET /api/config   -> {"maxBatch":20,"maxConcurrency":2}
+
+How the upstream site works (see src/dps.ts)
+  1. POST /Verification with SearchInfo.CertNumber -> results table with an internal personId
+  2. POST /Verification/Index/Details with personId -> person + certifications table
+  The anti-forgery token/cookie isn't currently validated, but is forwarded anyway.
+
+Traffic limits (wrangler.jsonc vars)
+  MAX_CONCURRENCY  upstream lookups in flight per API request (default 2)
+  MAX_BATCH        certs per API request (default 20; 2 subrequests each, free plan allows 50)
+  The frontend sends batches one at a time, so a single user never has more
+  than MAX_CONCURRENCY lookups in flight.
