@@ -5,6 +5,17 @@
   "compatibility_date": "2026-11-01",
   "observability": { "enabled": true },
 
+  // Served only on the custom domain (Cloudflare creates the DNS record + cert).
+  "routes": [{ "pattern": "ohiocerts.wrighs6.com", "custom_domain": true }],
+  "workers_dev": false,
+
+  // Per-client-IP limit on /api/lookup requests (each is a batch of up to
+  // MAX_BATCH certs). 10/min ≈ 200 certs/min per IP. Counters are per
+  // Cloudflare location and approximate — a guard rail, not an exact quota.
+  "ratelimits": [
+    { "name": "LOOKUP_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }
+  ],
+
   // Frontend (public/) is served as static assets; anything not matching a
   // file falls through to the Worker (i.e. /api/*).
   "assets": {

@@ -2,6 +2,7 @@ import { lookupCert, type LookupResult } from "./dps";
 import { forEachWithConcurrency } from "./pool";
 
 const CERT_RE = /^\d{1,8}$/;
+const RETRY_AFTER_S = 15;
 
 export default {
   async fetch(request, env, ctx): Promise<Response> {
@@ -15,7 +16,7 @@ export default {
 
     if (url.pathname === "/api/lookup") {
       if (request.method !== "POST") return error(405, "Use POST");
-      return handleLookup(request, ctx, maxBatch, maxConcurrency);
+      return handleLookup(request, env, ctx, maxBatch, maxConcurrency);
     }
 
     if (url.pathname.startsWith("/api/")) return error(404, "Not found");
@@ -27,7 +28,7 @@ export default {
  * POST /api/lookup  {"certs": ["140083", ...]}
  * Streams one JSON LookupResult per line (NDJSON) as each lookup completes.
  */
-async function handleLookup(request: Request, ctx: ExecutionContext, maxBatch: number, maxConcurrency: number) {
+async function handleLookup(request: Request, env: Env, ctx: ExecutionContext, maxBatch: number, maxConcurrency: number) {
   let body: unknown;
   try {
     body = await request.json();
@@ -41,6 +42,16 @@ async function handleLookup(request: Request, ctx: ExecutionContext, maxBatch: n
   const invalid = certs.filter((c) => !CERT_RE.test(c));
   if (invalid.length) return error(400, `Invalid cert number(s): ${invalid.slice(0, 5).join(", ")}`);
   if (certs.length > maxBatch) return error(413, `At most ${maxBatch} cert numbers per request`);
+
+  // Only requests that will actually hit the upstream site count against the limit.
+  const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+  const { success } = await env.LOOKUP_LIMITER.limit({ key: ip });
+  if (!success) {
+    return Response.json(
+      { error: "Rate limited — too many lookups in the last minute. Retrying shortly." },
+      { status: 429, headers: { "Retry-After": String(RETRY_AFTER_S) } },
+    );
+  }
 
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();

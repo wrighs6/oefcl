@@ -12,8 +12,15 @@ async function call(path: string, init?: RequestInit) {
   return { res, text };
 }
 
-const lookup = (certs: unknown) =>
-  call("/api/lookup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ certs }) });
+let ipCounter = 0;
+const freshIp = () => `203.0.113.${++ipCounter}`; // TEST-NET-3; each test gets its own limiter key
+
+const lookup = (certs: unknown, ip = freshIp()) =>
+  call("/api/lookup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+    body: JSON.stringify({ certs }),
+  });
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -44,6 +51,27 @@ describe("/api/lookup", () => {
     expect(lines.find((l) => l.cert === "123456")).toMatchObject({ status: "found", person: { name: "Jane Q'Doe-Smith" } });
     expect(lines.filter((l) => l.status === "not_found").map((l) => l.cert).sort()).toEqual(["5", "6", "7"]);
     expect(peak).toBeLessThanOrEqual(Number(env.MAX_CONCURRENCY));
+  });
+
+  it("rate limits per client IP, without touching upstream once limited", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(noResultsHtml));
+    const ip = freshIp();
+    for (let i = 0; i < 10; i++) expect((await lookup(["5"], ip)).res.status).toBe(200);
+    const upstreamCalls = fetchSpy.mock.calls.length;
+
+    const limited = await lookup(["5"], ip);
+    expect(limited.res.status).toBe(429);
+    expect(limited.res.headers.get("Retry-After")).toBe("15");
+    expect(fetchSpy.mock.calls.length).toBe(upstreamCalls);
+
+    expect((await lookup(["5"], freshIp())).res.status).toBe(200); // other clients unaffected
+  });
+
+  it("doesn't count invalid requests against the limit", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(noResultsHtml));
+    const ip = freshIp();
+    for (let i = 0; i < 15; i++) expect((await lookup(["bad"], ip)).res.status).toBe(400);
+    expect((await lookup(["5"], ip)).res.status).toBe(200);
   });
 });
 

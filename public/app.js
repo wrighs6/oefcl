@@ -64,12 +64,23 @@ async function run(certs) {
 }
 
 async function runBatch(batch, signal) {
-  const res = await fetch("/api/lookup", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ certs: batch }),
-    signal,
-  });
+  let res;
+  for (;;) {
+    res = await fetch("/api/lookup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ certs: batch }),
+      signal,
+    });
+    if (res.status !== 429) break;
+    // Rate limited: wait it out, then retry the same batch.
+    const wait = Number(res.headers.get("Retry-After")) || 15;
+    for (let s = wait; s > 0; s--) {
+      els.progress.textContent = `Rate limited — resuming in ${s}s`;
+      await sleep(1000, signal);
+    }
+    render();
+  }
   if (!res.ok) {
     const { error } = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
     throw new Error(error);
@@ -95,6 +106,13 @@ async function* ndjson(stream) {
     }
   }
   if (buf.trim()) yield JSON.parse(buf);
+}
+
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => { clearTimeout(t); reject(signal.reason); }, { once: true });
+  });
 }
 
 function setRunning(running) {

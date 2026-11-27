@@ -8,12 +8,16 @@ A Cloudflare Worker (src/) serves the frontend (public/) and a /api/lookup endpo
   npm run typecheck
   npm run deploy     # needs `npx wrangler login` first
 
+Deployed at https://ohiocerts.wrighs6.com (custom domain; workers.dev is disabled).
+Pushes to main deploy automatically via Cloudflare Workers Builds.
+
 API
   POST /api/lookup  {"certs": ["140083", ...]}   (max MAX_BATCH per request)
   -> NDJSON, one result per line as each lookup finishes:
      {"cert":"140083","status":"found","person":{name,certNumber,city,state,county,certifications:[...]}}
      {"cert":"99999998","status":"not_found"}
      {"cert":"1","status":"error","error":"..."}
+     429 + Retry-After when the client IP is rate limited (frontend waits and retries)
   GET /api/config   -> {"maxBatch":20,"maxConcurrency":2}
 
 How the upstream site works (see src/dps.ts)
@@ -26,3 +30,5 @@ Traffic limits (wrangler.jsonc vars)
   MAX_BATCH        certs per API request (default 20; 2 subrequests each, free plan allows 50)
   The frontend sends batches one at a time, so a single user never has more
   than MAX_CONCURRENCY lookups in flight.
+  LOOKUP_LIMITER   rate-limit binding: 10 lookup requests/min per client IP
+                   (~200 certs/min). Approximate, per Cloudflare location.
