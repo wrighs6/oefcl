@@ -28,7 +28,7 @@
     // Max upstream lookups in flight at once across ALL users.
     "GLOBAL_CONCURRENCY": "3",
     // Certs each client IP may look up per minute (also the burst size).
-    "IP_CERTS_PER_MINUTE": "5",
+    "IP_CERTS_PER_MINUTE": "200",
     // Max upstream lookups in flight at once, per API request (keeps one
     // user from taking every global slot).
     "MAX_CONCURRENCY": "2",
