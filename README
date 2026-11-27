@@ -18,7 +18,7 @@ API
      {"cert":"99999998","status":"not_found"}
      {"cert":"1","status":"error","error":"..."}
      429 + Retry-After when the client IP is rate limited (frontend waits and retries)
-  GET /api/config   -> {"maxBatch":20,"maxConcurrency":2}
+  GET /api/config   -> {"maxBatch":20,"maxConcurrency":2,"globalConcurrency":3,"ipCertsPerMinute":200}
 
 How the upstream site works (see src/dps.ts)
   1. POST /Verification with SearchInfo.CertNumber -> results table with an internal personId
@@ -26,9 +26,12 @@ How the upstream site works (see src/dps.ts)
   The anti-forgery token/cookie isn't currently validated, but is forwarded anyway.
 
 Traffic limits (wrangler.jsonc vars)
-  MAX_CONCURRENCY  upstream lookups in flight per API request (default 2)
-  MAX_BATCH        certs per API request (default 20; 2 subrequests each, free plan allows 50)
-  The frontend sends batches one at a time, so a single user never has more
-  than MAX_CONCURRENCY lookups in flight.
-  LOOKUP_LIMITER   rate-limit binding: 10 lookup requests/min per client IP
-                   (~200 certs/min). Approximate, per Cloudflare location.
+  All upstream requests go through one global Durable Object (src/gate.ts),
+  so these limits are exact rather than approximate:
+  GLOBAL_CONCURRENCY   lookups in flight to the DPS site across all users (default 3)
+  IP_CERTS_PER_MINUTE  certs each client IP may look up per minute, also the max
+                       burst (default 200); over budget -> 429 with Retry-After
+  MAX_CONCURRENCY      lookups in flight per API request (default 2), so one user
+                       can't take every global slot
+  MAX_BATCH            certs per API request (default 20)
+  The frontend sends batches one at a time and waits out any 429.

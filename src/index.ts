@@ -1,8 +1,9 @@
-import { lookupCert, type LookupResult } from "./dps";
+import type { LookupResult } from "./dps";
 import { forEachWithConcurrency } from "./pool";
 
+export { UpstreamGate } from "./gate";
+
 const CERT_RE = /^\d{1,8}$/;
-const RETRY_AFTER_S = 15;
 
 export default {
   async fetch(request, env, ctx): Promise<Response> {
@@ -11,7 +12,12 @@ export default {
     const maxConcurrency = Number(env.MAX_CONCURRENCY) || 2;
 
     if (url.pathname === "/api/config" && request.method === "GET") {
-      return Response.json({ maxBatch, maxConcurrency });
+      return Response.json({
+        maxBatch,
+        maxConcurrency,
+        globalConcurrency: Number(env.GLOBAL_CONCURRENCY) || 3,
+        ipCertsPerMinute: Number(env.IP_CERTS_PER_MINUTE) || 200,
+      });
     }
 
     if (url.pathname === "/api/lookup") {
@@ -43,13 +49,15 @@ async function handleLookup(request: Request, env: Env, ctx: ExecutionContext, m
   if (invalid.length) return error(400, `Invalid cert number(s): ${invalid.slice(0, 5).join(", ")}`);
   if (certs.length > maxBatch) return error(413, `At most ${maxBatch} cert numbers per request`);
 
-  // Only requests that will actually hit the upstream site count against the limit.
+  // All upstream traffic goes through one global Durable Object, which
+  // enforces the per-IP budget and the site-wide concurrency cap exactly.
+  const gate = env.GATE.getByName("global");
   const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
-  const { success } = await env.LOOKUP_LIMITER.limit({ key: ip });
-  if (!success) {
+  const admitted = await gate.admit(ip, certs.length);
+  if (!admitted.ok) {
     return Response.json(
-      { error: "Rate limited — too many lookups in the last minute. Retrying shortly." },
-      { status: 429, headers: { "Retry-After": String(RETRY_AFTER_S) } },
+      { error: `Rate limited — too many lookups in the last minute. Retry in ${admitted.retryAfterS}s.` },
+      { status: 429, headers: { "Retry-After": String(admitted.retryAfterS) } },
     );
   }
 
@@ -60,9 +68,15 @@ async function handleLookup(request: Request, env: Env, ctx: ExecutionContext, m
 
   const work = forEachWithConcurrency(
     certs,
-    maxConcurrency,
-    (cert) => lookupCert(cert),
-    async (result: LookupResult) => {
+    maxConcurrency, // per request, so one user can't take every global slot
+    async (cert): Promise<LookupResult> => {
+      try {
+        return await gate.lookup(cert);
+      } catch (e) {
+        return { cert, status: "error", error: `Lookup service error: ${e instanceof Error ? e.message : String(e)}` };
+      }
+    },
+    async (result) => {
       if (clientGone) return;
       try {
         await writer.write(enc.encode(JSON.stringify(result) + "\n"));

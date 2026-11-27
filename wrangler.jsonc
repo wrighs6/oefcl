@@ -9,12 +9,12 @@
   "routes": [{ "pattern": "ohiocerts.wrighs6.com", "custom_domain": true }],
   "workers_dev": false,
 
-  // Per-client-IP limit on /api/lookup requests (each is a batch of up to
-  // MAX_BATCH certs). 10/min ≈ 200 certs/min per IP. Counters are per
-  // Cloudflare location and approximate — a guard rail, not an exact quota.
-  "ratelimits": [
-    { "name": "LOOKUP_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }
-  ],
+  // One global Durable Object (src/gate.ts) makes every upstream request and
+  // enforces GLOBAL_CONCURRENCY and IP_CERTS_PER_MINUTE exactly.
+  "durable_objects": {
+    "bindings": [{ "name": "GATE", "class_name": "UpstreamGate" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UpstreamGate"] }],
 
   // Frontend (public/) is served as static assets; anything not matching a
   // file falls through to the Worker (i.e. /api/*).
@@ -25,7 +25,12 @@
   },
 
   "vars": {
-    // Max upstream lookups in flight at once, per API request.
+    // Max upstream lookups in flight at once across ALL users.
+    "GLOBAL_CONCURRENCY": "3",
+    // Certs each client IP may look up per minute (also the burst size).
+    "IP_CERTS_PER_MINUTE": "200",
+    // Max upstream lookups in flight at once, per API request (keeps one
+    // user from taking every global slot).
     "MAX_CONCURRENCY": "2",
     // Max cert numbers per API request. Each lookup costs 2 subrequests, and
     // the Workers free plan allows 50 subrequests per invocation.
